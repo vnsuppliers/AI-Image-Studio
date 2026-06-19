@@ -1,0 +1,668 @@
+# Build a Complete Frontend for "AI Image Studio"
+
+Create a modern, premium, production-quality frontend-only SaaS website called **AI Image Studio**.
+
+This is NOT a simple image compressor. It is an all-in-one AI-powered image optimization platform.
+
+Do NOT build any backend. Use mock data, fake API responses, local state, and simulated processing.
+
+Use:
+
+* Next.js 16 (App Router)
+* React 19
+* TypeScript
+* Tailwind CSS 4
+* shadcn/ui
+* Framer Motion
+* Lucide Icons
+* Zustand (if needed)
+
+Theme:
+
+* Modern SaaS
+* Similar quality to Linear, Vercel, Resend, Raycast
+* Premium appearance
+* Dark mode by default
+* Fully responsive
+* Mobile, tablet, desktop optimized
+* Smooth animations
+* Professional typography
+* High conversion-focused landing page
+
+---
+
+# Product Name
+
+AI Image Studio
+
+Tagline:
+
+Resize. Compress. Convert. Enhance.
+
+Everything your images need in one place.
+
+---
+
+# Landing Page
+
+Create the following sections:
+
+## Navbar
+
+Logo
+
+Navigation:
+
+* Features
+* How It Works
+* Pricing
+* FAQ
+
+Buttons:
+
+* Login
+* Get Started
+
+Sticky navbar on scroll.
+
+---
+
+## Hero Section
+
+Large headline:
+
+AI-Powered Image Optimization Platform
+
+Subheadline:
+
+Resize images to any dimension, compress to exact file sizes, convert formats, upscale to 8K, and optimize for every platform.
+
+CTA Buttons:
+
+* Start Free
+* Watch Demo
+
+Right side:
+
+Interactive mock image optimization dashboard preview.
+
+Show:
+
+* Uploaded image
+* Resolution settings
+* Compression settings
+* AI enhancement settings
+* Generate button
+
+Use animations.
+
+---
+
+## Demo Section
+
+Show animated workflow:
+
+Upload Image
+
+↓
+
+Choose Resolution
+
+↓
+
+Choose Target File Size
+
+↓
+
+Apply AI Enhancement
+
+↓
+
+Download Result
+
+Create realistic UI mockups.
+
+---
+
+## Features Section
+
+Cards:
+
+### Exact File Size Control
+
+Compress images to:
+
+* 10KB
+* 50KB
+* 100KB
+* 500KB
+* 1MB
+* 10MB
+* Custom Size
+
+---
+
+### Custom Resolution
+
+Allow:
+
+* 10×20
+* 100×100
+* 1080×1080
+* 1920×1080
+* 4K
+* 8K
+* Custom
+
+---
+
+### Format Conversion
+
+Support:
+
+* JPG
+* PNG
+* WEBP
+* AVIF
+
+---
+
+### AI Enhancement
+
+Support:
+
+* Sharpen
+* Denoise
+* Face Enhancement
+* Text Enhancement
+* 2x Upscale
+* 4x Upscale
+* 8x Upscale
+
+---
+
+### Batch Processing
+
+Process multiple images simultaneously.
+
+---
+
+### Social Media Presets
+
+Instagram
+
+Instagram Story
+
+Facebook Cover
+
+YouTube Thumbnail
+
+LinkedIn Banner
+
+X/Twitter Post
+
+WhatsApp Status
+
+TikTok Cover
+
+---
+
+## How It Works
+
+Step 1
+
+Upload Image
+
+Step 2
+
+Customize Output
+
+Step 3
+
+Generate
+
+Step 4
+
+Download
+
+Use modern timeline UI.
+
+---
+
+## Pricing
+
+Free
+
+* 20 images/day
+* Basic compression
+* Standard resize
+
+Pro
+
+* Unlimited images
+* AI enhancement
+* Batch processing
+* Priority queue
+
+Enterprise
+
+* Team access
+* API access
+* Dedicated processing
+
+Display pricing cards.
+
+---
+
+## FAQ
+
+Create realistic SaaS FAQs.
+
+---
+
+## Footer
+
+Links
+
+Privacy
+
+Terms
+
+Contact
+
+Social icons
+
+---
+
+# Authentication Screens
+
+Create frontend-only pages:
+
+## Login
+
+Google Login Button
+
+Email Login Form
+
+Modern SaaS design
+
+---
+
+## Register
+
+Name
+
+Email
+
+Password
+
+Confirm Password
+
+Google Signup
+
+---
+
+## Forgot Password
+
+Email input
+
+Send Reset Link button
+
+---
+
+# Dashboard
+
+After login, navigate to dashboard.
+
+Use a professional SaaS layout.
+
+---
+
+## Sidebar
+
+Menu:
+
+Dashboard
+
+Image Studio
+
+History
+
+Downloads
+
+Pricing
+
+Settings
+
+Support
+
+---
+
+## Dashboard Home
+
+Display statistics cards:
+
+Images Processed
+
+Storage Used
+
+Downloads
+
+Credits Remaining
+
+Use mock data.
+
+Charts should use fake analytics data.
+
+---
+
+# Main Image Studio Page
+
+This is the core screen.
+
+Create a professional workspace.
+
+Layout:
+
+Left Panel
+
+Center Upload Area
+
+Right Panel
+
+---
+
+## Upload Area
+
+Drag and Drop
+
+Browse Files
+
+Supported Formats:
+
+JPG
+
+PNG
+
+WEBP
+
+AVIF
+
+Show image preview after upload.
+
+Use local preview only.
+
+---
+
+## Resolution Panel
+
+Width Input
+
+Height Input
+
+Aspect Ratio Lock Toggle
+
+Preset Dropdown:
+
+* Custom
+* 1080p
+* 1440p
+* 4K
+* 8K
+* Instagram Post
+* Story
+* YouTube Thumbnail
+
+Live update preview.
+
+---
+
+## File Size Panel
+
+Options:
+
+10KB
+
+50KB
+
+100KB
+
+500KB
+
+1MB
+
+5MB
+
+10MB
+
+100MB
+
+Custom Input
+
+Slider Control
+
+---
+
+## Format Conversion Panel
+
+Radio buttons:
+
+JPG
+
+PNG
+
+WEBP
+
+AVIF
+
+Display estimated size change.
+
+Mock calculations.
+
+---
+
+## AI Enhancement Panel
+
+Toggle switches:
+
+Sharpen
+
+Denoise
+
+Face Enhancement
+
+Text Enhancement
+
+Background Cleanup
+
+Upscaling:
+
+None
+
+2x
+
+4x
+
+8x
+
+Show estimated quality score.
+
+---
+
+## Processing Button
+
+Large Generate Button.
+
+When clicked:
+
+Show realistic fake progress.
+
+0%
+
+10%
+
+25%
+
+50%
+
+75%
+
+100%
+
+Display processing stages:
+
+Uploading
+
+Analyzing
+
+Optimizing
+
+Enhancing
+
+Finalizing
+
+Completed
+
+---
+
+## Results Panel
+
+Before/After Comparison Slider
+
+Image Metadata
+
+Resolution
+
+Format
+
+Size
+
+Estimated Quality Score
+
+Buttons:
+
+Download
+
+Download ZIP
+
+Process Again
+
+---
+
+# History Page
+
+Table:
+
+Filename
+
+Resolution
+
+Format
+
+Size
+
+Date
+
+Status
+
+Download
+
+Use mock data.
+
+---
+
+# Downloads Page
+
+Download history.
+
+Search.
+
+Filters.
+
+Pagination.
+
+---
+
+# Pricing Page
+
+Detailed comparison table.
+
+Modern SaaS pricing layout.
+
+---
+
+# Settings Page
+
+Profile
+
+Avatar
+
+Name
+
+Email
+
+Password
+
+Notifications
+
+Theme
+
+Language
+
+Delete Account
+
+Frontend only.
+
+---
+
+# Support Page
+
+Knowledge Base
+
+Contact Form
+
+Live Chat UI (mock)
+
+Documentation Cards
+
+---
+
+# Animations
+
+Use Framer Motion throughout.
+
+Animate:
+
+Cards
+
+Sidebar
+
+Page transitions
+
+Upload area
+
+Statistics
+
+Buttons
+
+Hero sections
+
+Pricing cards
+
+Dashboard widgets
+
+---
+
+# Design Requirements
+
+Premium SaaS quality.
+
+Not a template appearance.
+
+Not generic.
+
+Should look like a startup capable of competing with TinyPNG, iLoveIMG, Canva, and enterprise image optimization tools.
+
+Use realistic mock image previews, realistic data, polished spacing, strong visual hierarchy, accessibility best practices, and production-ready component structure.
+
+Generate all pages, routes, components, layouts, responsive states, loading states, empty states, skeleton states, and error states.
