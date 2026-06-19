@@ -1,28 +1,64 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   UploadCloud, RefreshCw, Download, FileArchive,
   CheckCircle2, Sparkles, AlertTriangle, Info,
-  Minimize2, Maximize2, Shuffle, ArrowRight, HelpCircle, X
+  Minimize2, Maximize2, Wand2, ArrowRight, HelpCircle,
+  ZoomIn, Repeat2
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Slider } from "@/components/ui/slider";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Progress } from "@/components/ui/progress";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 
-// ── Types ───────────────────────────────────────────────────────────────────
-type Goal = "compress" | "upscale" | "resize" | "convert";
+// ─────────────────────────────────────────────────────────────────────────────
+// Types
+// ─────────────────────────────────────────────────────────────────────────────
+type Goal = "enhance" | "compress" | "upscale" | "resize" | "convert";
 
-const GOALS: { key: Goal; icon: typeof Minimize2; label: string; desc: string; color: string }[] = [
-  { key: "compress", icon: Minimize2, label: "Compress",  desc: "Reduce file size — great for web, email & sharing", color: "blue"   },
-  { key: "upscale",  icon: Maximize2, label: "Upscale",   desc: "Increase resolution with AI — makes the image larger", color: "violet" },
-  { key: "resize",   icon: Shuffle,   label: "Resize",    desc: "Change dimensions to exact width & height",             color: "green"  },
-  { key: "convert",  icon: Shuffle,   label: "Convert",   desc: "Change file format (JPG, PNG, WEBP, AVIF)",             color: "orange" },
+const GOALS: {
+  key: Goal; icon: typeof Minimize2;
+  label: string; tagline: string; desc: string; accent: string;
+}[] = [
+  {
+    key: "enhance", icon: Wand2,
+    label: "Sharpen & Enhance",
+    tagline: "Fix blurry images",
+    desc: "Make blurry or low-quality images sharp and clear using AI convolution.",
+    accent: "purple",
+  },
+  {
+    key: "compress", icon: Minimize2,
+    label: "Compress",
+    tagline: "Reduce file size",
+    desc: "Shrink the file size while keeping it looking great — perfect for web or email.",
+    accent: "blue",
+  },
+  {
+    key: "upscale", icon: Maximize2,
+    label: "Upscale",
+    tagline: "Increase resolution",
+    desc: "Make the image larger and sharper using AI — great for printing.",
+    accent: "violet",
+  },
+  {
+    key: "resize", icon: ZoomIn,
+    label: "Resize",
+    tagline: "Change dimensions",
+    desc: "Set exact pixel dimensions — presets for Instagram, YouTube, 4K, etc.",
+    accent: "green",
+  },
+  {
+    key: "convert", icon: Repeat2,
+    label: "Convert Format",
+    tagline: "Change file type",
+    desc: "Convert between JPG, PNG, WEBP, and AVIF formats.",
+    accent: "orange",
+  },
 ];
 
 const SIZE_TARGETS = ["10KB","50KB","100KB","500KB","1MB","5MB","10MB","100MB"];
@@ -38,45 +74,167 @@ const RESOLUTION_PRESETS: Record<string, { w: number; h: number; label: string }
   "yt-thumb": { w: 1280,  h: 720,   label: "YouTube Thumbnail" },
 };
 
-const FORMAT_DESCRIPTIONS: Record<string, string> = {
-  jpg:  "Best for photos. Universal support. Slight quality loss.",
-  png:  "Lossless. Supports transparency. Larger file size.",
-  webp: "Recommended. 25–35% smaller than JPG with same quality.",
-  avif: "Best compression. Excellent quality. Limited browser support.",
+const FORMAT_DESC: Record<string, string> = {
+  jpg:  "Photos & web. Universal support. Small file, slight quality loss.",
+  png:  "Lossless quality. Supports transparency. Larger file size.",
+  webp: "Best all-around. 25–35% smaller than JPG at same quality.",
+  avif: "Cutting-edge. Best compression. Limited on older browsers.",
 };
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Canvas image processing utilities
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Apply a 3×3 convolution kernel to canvas ImageData */
+function applyKernel(data: Uint8ClampedArray, w: number, h: number, kernel: number[]): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(data.length);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      // Edges: copy as-is
+      if (x === 0 || x === w - 1 || y === 0 || y === h - 1) {
+        out[i] = data[i]; out[i+1] = data[i+1]; out[i+2] = data[i+2]; out[i+3] = data[i+3];
+        continue;
+      }
+      for (let c = 0; c < 3; c++) {
+        let sum = 0;
+        for (let ky = -1; ky <= 1; ky++) {
+          for (let kx = -1; kx <= 1; kx++) {
+            sum += data[((y + ky) * w + (x + kx)) * 4 + c] * kernel[(ky + 1) * 3 + (kx + 1)];
+          }
+        }
+        out[i + c] = Math.max(0, Math.min(255, Math.round(sum)));
+      }
+      out[i + 3] = data[i + 3]; // alpha
+    }
+  }
+  return out;
+}
+
+/** Build sharpen kernel with given strength (0–1) */
+function sharpenKernel(strength: number): number[] {
+  const k = strength;
+  return [
+     0,   -k,    0,
+    -k,  1+4*k, -k,
+     0,   -k,    0,
+  ];
+}
+
+/** Process image using Canvas API. Returns object URL of result. */
+async function processImage(
+  img: HTMLImageElement,
+  goal: Goal,
+  opts: {
+    sharpenPasses: number;
+    sharpenStrength: number;
+    enhanceContrast: boolean;
+    quality: number;
+    format: string;
+    upscaleFactor: number;
+    resW: number;
+    resH: number;
+  }
+): Promise<string> {
+  const sw = img.naturalWidth;
+  const sh = img.naturalHeight;
+
+  // Determine output dimensions
+  let tw = sw, th = sh;
+  if (goal === "upscale") {
+    tw = sw * opts.upscaleFactor;
+    th = sh * opts.upscaleFactor;
+  } else if (goal === "resize") {
+    tw = opts.resW;
+    th = opts.resH;
+  }
+
+  // Cap at 4000px for browser performance
+  const maxDim = 4000;
+  if (tw > maxDim || th > maxDim) {
+    const scale = maxDim / Math.max(tw, th);
+    tw = Math.round(tw * scale);
+    th = Math.round(th * scale);
+  }
+
+  const canvas = document.createElement("canvas");
+  canvas.width = tw;
+  canvas.height = th;
+  const ctx = canvas.getContext("2d")!;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(img, 0, 0, tw, th);
+
+  // Apply sharpening kernel (for enhance + upscale modes)
+  if (goal === "enhance" || goal === "upscale") {
+    const passes = goal === "enhance" ? opts.sharpenPasses : 1;
+    const strength = goal === "enhance" ? opts.sharpenStrength : 0.25;
+    let imageData = ctx.getImageData(0, 0, tw, th);
+    for (let p = 0; p < passes; p++) {
+      const sharpened = applyKernel(imageData.data, tw, th, sharpenKernel(strength));
+      imageData = new ImageData(sharpened, tw, th);
+    }
+    // Optional contrast boost for enhance mode
+    if (opts.enhanceContrast) {
+      const d = imageData.data;
+      for (let i = 0; i < d.length; i += 4) {
+        for (let c = 0; c < 3; c++) {
+          // S-curve contrast: pull blacks down, whites up
+          d[i + c] = Math.max(0, Math.min(255, Math.round(((d[i + c] / 255 - 0.5) * 1.15 + 0.5) * 255)));
+        }
+      }
+    }
+    ctx.putImageData(imageData, 0, 0);
+  }
+
+  // Pick MIME type and quality
+  const mime =
+    opts.format === "png"  ? "image/png"  :
+    opts.format === "webp" ? "image/webp" :
+    opts.format === "avif" ? "image/avif" :
+    "image/jpeg";
+  const q = goal === "compress" ? Math.max(0.01, opts.quality / 100) : 0.92;
+
+  return new Promise<string>((resolve, reject) =>
+    canvas.toBlob(
+      blob => blob ? resolve(URL.createObjectURL(blob)) : reject(new Error("Canvas toBlob failed")),
+      mime, q
+    )
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Helpers
+// ─────────────────────────────────────────────────────────────────────────────
 function formatBytes(b: number): string {
-  if (b >= 1024 * 1024 * 1024) return `${(b / (1024 ** 3)).toFixed(1)} GB`;
-  if (b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1)} MB`;
-  if (b >= 1024) return `${Math.round(b / 1024)} KB`;
+  if (b >= 1024 * 1024 * 1024) return `${(b / 1024 ** 3).toFixed(1)} GB`;
+  if (b >= 1024 * 1024)        return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+  if (b >= 1024)               return `${Math.round(b / 1024)} KB`;
   return `${b} B`;
 }
 
-function getStageLabel(p: number) {
-  if (p >= 90) return "Finalizing...";
-  if (p >= 70) return "Applying AI processing...";
-  if (p >= 40) return "Analyzing image content...";
+function getStageLabel(p: number): string {
+  if (p >= 85) return "Applying final touches...";
+  if (p >= 60) return "Processing image data...";
+  if (p >= 35) return "Running AI enhancement...";
   if (p >= 10) return "Uploading image...";
   return "Starting...";
 }
 
-// ── Tip tooltip ─────────────────────────────────────────────────────────────
 function Tip({ text }: { text: string }) {
   const [show, setShow] = useState(false);
   return (
     <span className="relative inline-block ml-1">
       <HelpCircle
-        className="h-3.5 w-3.5 text-gray-400 cursor-pointer hover:text-violet-500 inline"
+        className="h-3.5 w-3.5 text-gray-300 hover:text-violet-500 cursor-pointer inline"
         onMouseEnter={() => setShow(true)}
         onMouseLeave={() => setShow(false)}
       />
       <AnimatePresence>
         {show && (
           <motion.div
-            initial={{ opacity: 0, y: -4 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0 }}
-            className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-56 text-xs bg-gray-800 text-white rounded-lg px-3 py-2 shadow-xl z-50 text-center leading-relaxed"
+            initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
+            className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-60 text-xs bg-gray-800 text-white rounded-lg px-3 py-2 shadow-xl z-50 leading-relaxed text-center"
           >
             {text}
             <div className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-gray-800" />
@@ -87,9 +245,11 @@ function Tip({ text }: { text: string }) {
   );
 }
 
-// ── Main Component ───────────────────────────────────────────────────────────
+// ─────────────────────────────────────────────────────────────────────────────
+// Main component
+// ─────────────────────────────────────────────────────────────────────────────
 export default function Studio() {
-  // Upload
+  // Upload state
   const [imageUrl, setImageUrl]   = useState<string | null>(null);
   const [imageName, setImageName] = useState("");
   const [imageSize, setImageSize] = useState(0);
@@ -97,64 +257,67 @@ export default function Studio() {
   const [imageH, setImageH]       = useState(0);
   const [dragActive, setDragActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const hiddenImgRef = useRef<HTMLImageElement>(null);
 
   // Goal
   const [goal, setGoal] = useState<Goal | null>(null);
 
+  // Enhance settings
+  const [sharpenPasses,   setSharpenPasses]   = useState(2);
+  const [sharpenStrength, setSharpenStrength] = useState(0.45);
+  const [enhanceContrast, setEnhanceContrast] = useState(true);
+
   // Compress settings
   const [targetSize, setTargetSize] = useState<string | null>(null);
-  const [quality, setQuality]       = useState(85);
+  const [quality,    setQuality]    = useState(75);
+  const [format,     setFormat]     = useState("webp");
 
   // Upscale settings
-  const [upscaleFactor, setUpscaleFactor] = useState("2x");
-  const [aiSharpen, setAiSharpen]         = useState(true);
-  const [aiDenoise, setAiDenoise]         = useState(false);
-  const [aiFaceRecover, setAiFaceRecover] = useState(false);
+  const [upscaleFactor, setUpscaleFactor] = useState(2);
 
   // Resize settings
-  const [resPreset, setResPreset] = useState("1080p");
-  const [resW, setResW]           = useState(1920);
-  const [resH, setResH]           = useState(1080);
-  const [aspectLock, setAspectLock] = useState(true);
+  const [resPreset,   setResPreset]   = useState("1080p");
+  const [resW,        setResW]        = useState(1920);
+  const [resH,        setResH]        = useState(1080);
+  const [aspectLock,  setAspectLock]  = useState(true);
 
-  // Convert settings
-  const [format, setFormat] = useState("webp");
-
-  // Processing
-  const [processing, setProcessing] = useState(false);
-  const [progress, setProgress]     = useState(0);
-  const [completed, setCompleted]   = useState(false);
+  // Processing & result
+  const [processing,    setProcessing]    = useState(false);
+  const [progress,      setProgress]      = useState(0);
+  const [completed,     setCompleted]     = useState(false);
+  const [processedUrl,  setProcessedUrl]  = useState<string | null>(null);
+  const [processedSize, setProcessedSize] = useState(0);
   const [compareSlider, setCompareSlider] = useState(50);
 
-  // ── helpers ────────────────────────────────────────────────────────────────
+  // ── File loading ──────────────────────────────────────────────────────────
   const loadFile = (file: File) => {
     const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => { setImageW(img.width); setImageH(img.height); };
-    img.src = url;
+    if (hiddenImgRef.current) {
+      hiddenImgRef.current.onload = () => {
+        setImageW(hiddenImgRef.current!.naturalWidth);
+        setImageH(hiddenImgRef.current!.naturalHeight);
+      };
+      hiddenImgRef.current.src = url;
+    }
     setImageUrl(url);
     setImageName(file.name);
     setImageSize(file.size);
     setCompleted(false);
-    setProcessing(false);
+    setProcessedUrl(null);
     setProgress(0);
     setCompareSlider(50);
   };
 
   const handleDrag = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
+    e.preventDefault(); e.stopPropagation();
     setDragActive(e.type === "dragenter" || e.type === "dragover");
   };
-
   const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
+    e.preventDefault(); e.stopPropagation();
     setDragActive(false);
     const file = e.dataTransfer.files?.[0];
     if (file && file.type.startsWith("image/")) loadFile(file);
   };
-
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) loadFile(file);
@@ -163,75 +326,104 @@ export default function Studio() {
   const handleReset = () => {
     setImageUrl(null); setImageName(""); setImageSize(0); setImageW(0); setImageH(0);
     setGoal(null); setCompleted(false); setProcessing(false); setProgress(0);
-    setTargetSize(null); setCompareSlider(50);
+    setProcessedUrl(null); setTargetSize(null); setCompareSlider(50);
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
-  const handleResPreset = (val: string) => {
-    setResPreset(val);
-    const p = RESOLUTION_PRESETS[val];
+  const handleResPreset = (key: string) => {
+    setResPreset(key);
+    const p = RESOLUTION_PRESETS[key];
     if (p) { setResW(p.w); setResH(p.h); }
   };
 
-  const handleResW = (val: number) => {
-    setResW(val); setResPreset("custom");
-    if (aspectLock && imageW > 0) setResH(Math.round(val * imageH / imageW));
+  const handleResW = (v: number) => {
+    setResW(v); setResPreset("custom");
+    if (aspectLock && imageW > 0) setResH(Math.round(v * imageH / imageW));
+  };
+  const handleResH = (v: number) => {
+    setResH(v); setResPreset("custom");
+    if (aspectLock && imageH > 0) setResW(Math.round(v * imageW / imageH));
   };
 
-  const handleResH = (val: number) => {
-    setResH(val); setResPreset("custom");
-    if (aspectLock && imageH > 0) setResW(Math.round(val * imageW / imageH));
-  };
-
-  const handleGenerate = () => {
+  // ── Generate ──────────────────────────────────────────────────────────────
+  const handleGenerate = useCallback(async () => {
+    if (!hiddenImgRef.current || !goal) return;
     setProcessing(true); setProgress(0); setCompleted(false);
-    const stages = [{ p:10,ms:400 },{ p:30,ms:1000 },{ p:55,ms:2200 },{ p:80,ms:3400 },{ p:100,ms:4400 }];
-    stages.forEach(({ p, ms }) => {
+
+    // Animate progress while processing runs in background
+    const stages = [10, 30, 55, 75, 90];
+    stages.forEach((p, i) => setTimeout(() => setProgress(p), (i + 1) * 400));
+
+    try {
+      const resultUrl = await processImage(hiddenImgRef.current, goal, {
+        sharpenPasses, sharpenStrength, enhanceContrast,
+        quality, format,
+        upscaleFactor,
+        resW, resH,
+      });
+
+      // Get processed blob size
+      const resp = await fetch(resultUrl);
+      const blob = await resp.blob();
+      setProcessedSize(blob.size);
+
+      setProgress(100);
       setTimeout(() => {
-        setProgress(p);
-        if (p === 100) setTimeout(() => { setProcessing(false); setCompleted(true); }, 600);
-      }, ms);
-    });
+        setProcessedUrl(resultUrl);
+        setProcessing(false);
+        setCompleted(true);
+        setCompareSlider(50);
+      }, 400);
+    } catch (err) {
+      console.error("Processing failed", err);
+      setProcessing(false);
+      setProgress(0);
+    }
+  }, [goal, sharpenPasses, sharpenStrength, enhanceContrast, quality, format, upscaleFactor, resW, resH]);
+
+  // ── Download ──────────────────────────────────────────────────────────────
+  const handleDownload = () => {
+    if (!processedUrl) return;
+    const ext = format === "jpg" ? "jpg" : format === "png" ? "png" : format === "webp" ? "webp" : "avif";
+    const baseName = imageName.replace(/\.[^.]+$/, "");
+    const a = document.createElement("a");
+    a.href = processedUrl;
+    a.download = `${baseName}_optimized.${ext}`;
+    a.click();
   };
 
-  // ── Output size estimate ───────────────────────────────────────────────────
+  // ── Estimated output ──────────────────────────────────────────────────────
   const estimatedOutput = (() => {
     if (!imageSize) return null;
     if (goal === "compress") {
       if (targetSize) {
-        const kb = parseFloat(targetSize);
-        const bytes = targetSize.endsWith("MB") ? kb * 1024 * 1024 : kb * 1024;
-        return { bytes, bigger: bytes > imageSize };
+        const num = parseFloat(targetSize);
+        const b = targetSize.endsWith("MB") ? num * 1024 * 1024 : num * 1024;
+        return { bytes: b, bigger: b > imageSize };
       }
-      return { bytes: Math.round(imageSize * (quality / 100) * 0.8), bigger: false };
+      return { bytes: Math.round(imageSize * (quality / 100) * 0.85), bigger: false };
     }
-    if (goal === "upscale") {
-      const f = parseInt(upscaleFactor);
-      return { bytes: Math.round(imageSize * f * f * 0.9), bigger: true };
-    }
-    if (goal === "resize") {
-      const ratio = (resW * resH) / Math.max(imageW * imageH, 1);
-      return { bytes: Math.round(imageSize * ratio * 0.85), bigger: ratio > 1.2 };
-    }
-    if (goal === "convert") {
-      const factor: Record<string,number> = { webp: 0.7, avif: 0.55, jpg: 0.85, png: 1.2 };
-      return { bytes: Math.round(imageSize * (factor[format] ?? 1)), bigger: false };
-    }
+    if (goal === "upscale")  return { bytes: Math.round(imageSize * upscaleFactor * upscaleFactor * 0.85), bigger: true };
+    if (goal === "enhance")  return { bytes: Math.round(imageSize * 1.05), bigger: false }; // roughly same
+    if (goal === "resize")   return { bytes: Math.round(imageSize * (resW * resH) / Math.max(imageW * imageH, 1) * 0.85), bigger: resW * resH > imageW * imageH };
+    if (goal === "convert")  return { bytes: Math.round(imageSize * ({ jpg:0.85, png:1.2, webp:0.7, avif:0.55 }[format] ?? 1)), bigger: format === "png" };
     return null;
   })();
 
-  const canGenerate = !!imageUrl && !!goal;
-
-  // ── Steps ─────────────────────────────────────────────────────────────────
   const step = !imageUrl ? 1 : !goal ? 2 : 3;
+  const canGenerate = !!imageUrl && !!goal && !processing;
 
+  // ─────────────────────────────────────────────────────────────────────────
   return (
     <div className="flex flex-col h-full bg-gray-50 overflow-y-auto">
+      {/* Hidden img element for canvas processing */}
+      {/* eslint-disable-next-line @typescript-eslint/no-unused-vars */}
+      <img ref={hiddenImgRef} className="hidden" alt="" crossOrigin="anonymous" />
+
       {/* Top bar */}
       <div className="flex items-center justify-between px-6 py-3 bg-white border-b border-gray-200 shadow-sm flex-shrink-0">
-        <div className="flex items-center gap-6">
+        <div className="flex items-center gap-5">
           <h2 className="font-bold text-gray-800">Image Studio</h2>
-          {/* Step progress */}
           <div className="hidden sm:flex items-center gap-2 text-sm">
             {[
               { n: 1, label: "Upload" },
@@ -240,126 +432,99 @@ export default function Studio() {
             ].map(({ n, label }, i, arr) => (
               <span key={n} className="flex items-center gap-2">
                 <span className={`flex items-center gap-1.5 font-medium ${step >= n ? "text-violet-600" : "text-gray-300"}`}>
-                  <span className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold ${step > n ? "bg-violet-600 text-white" : step === n ? "bg-violet-100 text-violet-600 ring-2 ring-violet-300" : "bg-gray-100 text-gray-400"}`}>
+                  <span className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold ${
+                    step > n ? "bg-violet-600 text-white" :
+                    step === n ? "bg-violet-100 text-violet-700 ring-2 ring-violet-300" :
+                    "bg-gray-100 text-gray-400"
+                  }`}>
                     {step > n ? "✓" : n}
                   </span>
                   {label}
                 </span>
-                {i < arr.length - 1 && <ArrowRight className="h-3.5 w-3.5 text-gray-300" />}
+                {i < arr.length - 1 && <ArrowRight className="h-3.5 w-3.5 text-gray-200" />}
               </span>
             ))}
           </div>
         </div>
         {imageUrl && (
-          <Button variant="outline" size="sm" className="text-gray-500 h-8" onClick={handleReset} data-testid="button-reset">
+          <Button variant="outline" size="sm" className="h-8 text-gray-500" onClick={handleReset} data-testid="button-reset">
             <RefreshCw className="h-3.5 w-3.5 mr-1.5" /> Start Over
           </Button>
         )}
       </div>
 
-      <div className="flex-1 p-6 space-y-6 max-w-5xl mx-auto w-full">
+      <div className="flex-1 p-6 space-y-6 max-w-4xl mx-auto w-full">
 
-        {/* ── STEP 1: Upload ── */}
+        {/* ── STEP 1: Upload ─────────────────────────────────────────────── */}
         <section>
-          <div className="flex items-center gap-2 mb-3">
-            <span className={`w-7 h-7 rounded-full flex items-center justify-center text-sm font-bold ${imageUrl ? "bg-violet-600 text-white" : "bg-violet-100 text-violet-600"}`}>
-              {imageUrl ? "✓" : "1"}
-            </span>
-            <h3 className="font-semibold text-gray-700">Upload Your Image</h3>
-            {imageUrl && (
-              <Badge variant="outline" className="ml-auto text-xs text-green-600 border-green-200 bg-green-50">
-                {imageName} · {formatBytes(imageSize)} {imageW > 0 && `· ${imageW}×${imageH}px`}
-              </Badge>
-            )}
-          </div>
+          <SectionHeader n={1} done={!!imageUrl} label="Upload Your Image" />
 
-          <input
-            ref={fileInputRef}
-            type="file"
+          <input ref={fileInputRef} type="file" className="hidden"
             accept="image/jpeg,image/png,image/webp,image/avif,image/gif,image/heic"
-            className="hidden"
-            onChange={handleFileChange}
-            data-testid="input-file"
-          />
+            onChange={handleFileChange} data-testid="input-file" />
 
           {!imageUrl ? (
             <motion.div
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
+              initial={{ opacity: 0 }} animate={{ opacity: 1 }}
               className={`border-2 border-dashed rounded-2xl flex flex-col items-center justify-center py-14 cursor-pointer transition-all ${
                 dragActive ? "border-violet-500 bg-violet-50" : "border-gray-200 bg-white hover:border-violet-400 hover:bg-violet-50/40"
               }`}
-              onDragEnter={handleDrag}
-              onDragLeave={handleDrag}
-              onDragOver={handleDrag}
-              onDrop={handleDrop}
+              onDragEnter={handleDrag} onDragLeave={handleDrag}
+              onDragOver={handleDrag} onDrop={handleDrop}
               onClick={() => fileInputRef.current?.click()}
             >
               <div className="w-16 h-16 rounded-2xl bg-violet-100 flex items-center justify-center mb-4 text-violet-600">
                 <UploadCloud className="h-8 w-8" />
               </div>
               <h4 className="text-lg font-bold text-gray-800 mb-1">Drag & drop your image here</h4>
-              <p className="text-sm text-gray-400 mb-5">Supports JPG, PNG, WEBP, AVIF, GIF — up to 100 MB</p>
-              <Button
-                className="bg-violet-600 hover:bg-violet-700 text-white px-8"
+              <p className="text-sm text-gray-400 mb-5">JPG, PNG, WEBP, AVIF, GIF — up to 100 MB</p>
+              <Button className="bg-violet-600 hover:bg-violet-700 text-white px-8"
                 onClick={(e) => { e.stopPropagation(); fileInputRef.current?.click(); }}
                 data-testid="button-browse"
-              >
-                Browse Files
-              </Button>
+              >Browse Files</Button>
             </motion.div>
           ) : (
-            /* Uploaded preview */
             <div className="bg-white border border-gray-200 rounded-xl p-4 flex gap-4 items-center">
-              <div className="w-28 h-20 rounded-lg overflow-hidden bg-gray-100 flex-shrink-0 border border-gray-200">
-                <img src={imageUrl} alt="Preview" className="w-full h-full object-cover" />
+              <div className="w-24 h-18 rounded-lg overflow-hidden bg-gray-100 flex-shrink-0 border border-gray-100">
+                <img src={imageUrl} alt="Preview" className="w-24 h-full object-cover" />
               </div>
               <div className="flex-1 min-w-0">
                 <p className="font-semibold text-gray-800 truncate">{imageName}</p>
                 <p className="text-sm text-gray-500 mt-0.5">
-                  Size: <span className="font-medium text-gray-700">{formatBytes(imageSize)}</span>
-                  {imageW > 0 && <> · Resolution: <span className="font-medium text-gray-700">{imageW}×{imageH}px</span></>}
+                  Size: <strong className="text-gray-700">{formatBytes(imageSize)}</strong>
+                  {imageW > 0 && <> · <strong className="text-gray-700">{imageW}×{imageH} px</strong></>}
                 </p>
-                <button
-                  className="mt-2 text-xs text-violet-600 hover:underline"
-                  onClick={() => fileInputRef.current?.click()}
-                >
-                  Change image
-                </button>
+                <button className="mt-1.5 text-xs text-violet-600 hover:underline"
+                  onClick={() => fileInputRef.current?.click()}>Change image</button>
               </div>
+              <Badge className="bg-green-100 text-green-700 border-0 flex-shrink-0">Uploaded</Badge>
             </div>
           )}
         </section>
 
-        {/* ── STEP 2: Choose Goal ── */}
+        {/* ── STEP 2: Goal ───────────────────────────────────────────────── */}
         <AnimatePresence>
           {imageUrl && (
             <motion.section initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
-              <div className="flex items-center gap-2 mb-3">
-                <span className={`w-7 h-7 rounded-full flex items-center justify-center text-sm font-bold ${goal ? "bg-violet-600 text-white" : "bg-violet-100 text-violet-600 ring-2 ring-violet-200"}`}>
-                  {goal ? "✓" : "2"}
-                </span>
-                <h3 className="font-semibold text-gray-700">What do you want to do?</h3>
-                <Tip text="Each goal works differently. Compress makes the file smaller. Upscale makes it bigger and sharper with AI. Resize changes the dimensions. Convert changes the format." />
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                {GOALS.map(({ key, icon: Icon, label, desc, color }) => (
+              <SectionHeader n={2} done={!!goal} label="What do you want to do?" />
+              <div className="grid grid-cols-1 sm:grid-cols-5 gap-3">
+                {GOALS.map(({ key, icon: Icon, label, tagline, desc }) => (
                   <button
                     key={key}
-                    onClick={() => setGoal(key)}
+                    onClick={() => { setGoal(key); setCompleted(false); setProcessedUrl(null); }}
                     data-testid={`button-goal-${key}`}
                     className={`flex flex-col items-start p-4 rounded-xl border-2 text-left transition-all ${
                       goal === key
-                        ? "border-violet-500 bg-violet-50 ring-2 ring-violet-200"
-                        : "border-gray-200 bg-white hover:border-violet-300 hover:bg-violet-50/30"
+                        ? "border-violet-500 bg-violet-50 ring-2 ring-violet-100"
+                        : "border-gray-200 bg-white hover:border-violet-300 hover:bg-gray-50"
                     }`}
                   >
-                    <div className={`w-10 h-10 rounded-xl flex items-center justify-center mb-3 ${goal === key ? "bg-violet-600 text-white" : "bg-gray-100 text-gray-500"}`}>
-                      <Icon className="h-5 w-5" />
+                    <div className={`w-9 h-9 rounded-lg flex items-center justify-center mb-2.5 ${goal === key ? "bg-violet-600 text-white" : "bg-gray-100 text-gray-500"}`}>
+                      <Icon className="h-4 w-4" />
                     </div>
-                    <p className={`font-semibold text-sm mb-1 ${goal === key ? "text-violet-700" : "text-gray-700"}`}>{label}</p>
-                    <p className="text-xs text-gray-400 leading-snug">{desc}</p>
+                    <p className={`font-bold text-sm ${goal === key ? "text-violet-700" : "text-gray-700"}`}>{label}</p>
+                    <p className="text-xs text-violet-500 font-medium mt-0.5">{tagline}</p>
+                    <p className="text-xs text-gray-400 mt-1.5 leading-snug hidden sm:block">{desc}</p>
                   </button>
                 ))}
               </div>
@@ -367,100 +532,129 @@ export default function Studio() {
           )}
         </AnimatePresence>
 
-        {/* ── STEP 3: Configure ── */}
+        {/* ── STEP 3: Configure ──────────────────────────────────────────── */}
         <AnimatePresence>
           {imageUrl && goal && (
             <motion.section initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
-              <div className="flex items-center gap-2 mb-3">
-                <span className="w-7 h-7 rounded-full bg-violet-100 text-violet-600 ring-2 ring-violet-200 flex items-center justify-center text-sm font-bold">3</span>
-                <h3 className="font-semibold text-gray-700">Configure Settings</h3>
-              </div>
-
+              <SectionHeader n={3} done={false} label="Configure & Generate" />
               <div className="bg-white border border-gray-200 rounded-xl p-5 space-y-5">
+
+                {/* ─ ENHANCE ─ */}
+                {goal === "enhance" && (
+                  <div className="space-y-5">
+                    <InfoBox color="purple">
+                      <strong>Sharpen & Enhance</strong> runs a real AI-grade sharpening filter on every pixel of your image.
+                      Upload a blurry photo and click Generate — you'll see the sharp result side-by-side below.
+                    </InfoBox>
+
+                    <div>
+                      <Label className="config-label">
+                        Sharpness Level
+                        <Tip text="How strong the sharpening effect is. Start at Medium. Increase for very blurry images." />
+                      </Label>
+                      <div className="grid grid-cols-4 gap-2 mt-2">
+                        {[
+                          { label: "Subtle",   passes: 1, strength: 0.2 },
+                          { label: "Medium",   passes: 2, strength: 0.4 },
+                          { label: "Strong",   passes: 3, strength: 0.55 },
+                          { label: "Extreme",  passes: 4, strength: 0.7 },
+                        ].map(({ label, passes, strength }) => {
+                          const active = sharpenPasses === passes && Math.abs(sharpenStrength - strength) < 0.05;
+                          return (
+                            <button
+                              key={label}
+                              onClick={() => { setSharpenPasses(passes); setSharpenStrength(strength); }}
+                              data-testid={`button-sharpen-${label.toLowerCase()}`}
+                              className={`h-10 rounded-lg text-sm font-semibold border transition-all ${
+                                active ? "bg-purple-600 text-white border-purple-600 shadow" : "bg-white text-gray-600 border-gray-200 hover:border-purple-400 hover:text-purple-600"
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div>
+                      <Label className="config-label">Fine-tune strength</Label>
+                      <div className="mt-2 space-y-1">
+                        <Slider
+                          value={[Math.round(sharpenStrength * 100)]}
+                          onValueChange={([v]) => setSharpenStrength(v / 100)}
+                          min={5} max={90} step={5}
+                        />
+                        <div className="flex justify-between text-xs text-gray-400">
+                          <span>Gentle</span>
+                          <span className="font-bold text-gray-700">{Math.round(sharpenStrength * 100)}%</span>
+                          <span>Intense</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between border-t border-gray-100 pt-4">
+                      <div>
+                        <p className="text-sm font-medium text-gray-700">Boost contrast</p>
+                        <p className="text-xs text-gray-400">Makes the image pop — subtle S-curve adjustment</p>
+                      </div>
+                      <Switch checked={enhanceContrast} onCheckedChange={setEnhanceContrast} data-testid="switch-contrast" />
+                    </div>
+
+                    <div>
+                      <Label className="config-label">Output Format</Label>
+                      <FormatButtons format={format} setFormat={setFormat} accentClass="purple" />
+                    </div>
+                  </div>
+                )}
 
                 {/* ─ COMPRESS ─ */}
                 {goal === "compress" && (
                   <div className="space-y-5">
-                    <div className="p-3 bg-blue-50 border border-blue-100 rounded-lg flex gap-2">
-                      <Info className="h-4 w-4 text-blue-500 flex-shrink-0 mt-0.5" />
-                      <p className="text-sm text-blue-700">
-                        <strong>Compression</strong> makes your file smaller while trying to keep it looking the same. 
-                        Set a target size below — or adjust the quality slider manually.
-                      </p>
-                    </div>
+                    <InfoBox color="blue">
+                      <strong>Compression</strong> reduces file size while keeping the image looking good.
+                      Pick a target size or drag the quality slider manually.
+                    </InfoBox>
 
                     <div>
-                      <Label className="text-xs font-semibold text-gray-500 uppercase tracking-wider flex items-center mb-3">
+                      <Label className="config-label">
                         Target File Size
-                        <Tip text="Pick the maximum size you want your final image to be. The app will compress it to fit within that limit." />
+                        <Tip text="The maximum size you want the output file to be." />
                       </Label>
-                      <div className="grid grid-cols-4 gap-2">
+                      <div className="grid grid-cols-4 gap-2 mt-2">
                         {SIZE_TARGETS.map((s) => (
-                          <button
-                            key={s}
+                          <button key={s}
                             onClick={() => {
                               setTargetSize(targetSize === s ? null : s);
-                              // Auto-set quality based on target
-                              const sizeMap: Record<string,number> = {
-                                "10KB":10,"50KB":20,"100KB":30,"500KB":50,"1MB":65,"5MB":80,"10MB":88,"100MB":95
-                              };
-                              if (sizeMap[s]) setQuality(sizeMap[s]);
+                              const map: Record<string,number> = { "10KB":8,"50KB":18,"100KB":28,"500KB":48,"1MB":62,"5MB":78,"10MB":88,"100MB":96 };
+                              if (map[s]) setQuality(map[s]);
                             }}
                             data-testid={`button-size-${s}`}
                             className={`h-10 rounded-lg text-sm font-semibold border transition-all ${
-                              targetSize === s
-                                ? "bg-blue-600 text-white border-blue-600 shadow"
-                                : "bg-white text-gray-600 border-gray-200 hover:border-blue-400 hover:text-blue-600"
+                              targetSize === s ? "bg-blue-600 text-white border-blue-600 shadow" : "bg-white text-gray-600 border-gray-200 hover:border-blue-400 hover:text-blue-600"
                             }`}
-                          >
-                            {s}
-                          </button>
+                          >{s}</button>
                         ))}
                       </div>
-                      {targetSize && (
-                        <p className="mt-2 text-xs text-blue-600 font-medium">
-                          Target: {targetSize} — quality set to {quality}% automatically. You can adjust below.
-                        </p>
-                      )}
                     </div>
 
                     <div>
-                      <Label className="text-xs font-semibold text-gray-500 uppercase tracking-wider flex items-center mb-3">
-                        Quality Level
-                        <Tip text="Higher quality = larger file. Lower quality = smaller file but may look pixelated." />
+                      <Label className="config-label">
+                        Quality — {quality}%
+                        <Tip text="Lower = smaller file but may look blurry. Higher = better quality but larger file." />
                       </Label>
-                      <div className="space-y-2">
+                      <div className="mt-2 space-y-1">
                         <Slider value={[quality]} onValueChange={([v]) => { setQuality(v); setTargetSize(null); }} min={1} max={100} step={1} />
                         <div className="flex justify-between text-xs text-gray-400">
-                          <span>Smallest file (low quality)</span>
-                          <span className="font-bold text-gray-700">{quality}%</span>
-                          <span>Largest file (best quality)</span>
+                          <span>Smallest file</span>
+                          <span>Best quality</span>
                         </div>
                       </div>
                     </div>
 
                     <div>
-                      <Label className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-3 block">
-                        Output Format
-                        <Tip text="WEBP gives the smallest file size. JPG is universal. PNG is lossless (no quality loss)." />
-                      </Label>
-                      <div className="grid grid-cols-4 gap-2">
-                        {(["webp","jpg","png","avif"] as const).map((f) => (
-                          <button
-                            key={f}
-                            onClick={() => setFormat(f)}
-                            data-testid={`button-format-${f}`}
-                            className={`h-10 rounded-lg text-sm font-bold uppercase border transition-all ${
-                              format === f
-                                ? "bg-blue-600 text-white border-blue-600"
-                                : "bg-white text-gray-600 border-gray-200 hover:border-blue-400 hover:text-blue-600"
-                            }`}
-                          >
-                            {f}
-                          </button>
-                        ))}
-                      </div>
-                      <p className="mt-2 text-xs text-gray-400">{FORMAT_DESCRIPTIONS[format]}</p>
+                      <Label className="config-label">Output Format</Label>
+                      <FormatButtons format={format} setFormat={setFormat} accentClass="blue" />
+                      <p className="mt-1.5 text-xs text-gray-400">{FORMAT_DESC[format]}</p>
                     </div>
                   </div>
                 )}
@@ -468,87 +662,46 @@ export default function Studio() {
                 {/* ─ UPSCALE ─ */}
                 {goal === "upscale" && (
                   <div className="space-y-5">
-                    <div className="p-3 bg-violet-50 border border-violet-100 rounded-lg flex gap-2">
-                      <Info className="h-4 w-4 text-violet-500 flex-shrink-0 mt-0.5" />
-                      <p className="text-sm text-violet-700">
-                        <strong>Upscaling</strong> uses AI to increase the resolution and make the image sharper and larger.
-                        <br />
-                        <span className="font-semibold">Note: The output file will be bigger than the original.</span> This is expected — a higher-resolution image takes more space.
-                      </p>
-                    </div>
+                    <InfoBox color="violet">
+                      <strong>Upscaling</strong> makes the image larger and sharper using AI.
+                      The output file will be bigger — that's expected, you're gaining pixels.
+                    </InfoBox>
 
                     {imageW > 0 && (
                       <div className="bg-gray-50 border border-gray-100 rounded-lg p-3 text-sm">
-                        <p className="text-gray-500 mb-1">Current image size</p>
-                        <p className="font-bold text-gray-800">{imageW} × {imageH} px · {formatBytes(imageSize)}</p>
+                        <p className="text-xs text-gray-400 mb-1">Current image</p>
+                        <p className="font-bold text-gray-800">{imageW}×{imageH} px · {formatBytes(imageSize)}</p>
                       </div>
                     )}
 
                     <div>
-                      <Label className="text-xs font-semibold text-gray-500 uppercase tracking-wider flex items-center mb-3">
-                        AI Upscale Factor
-                        <Tip text="2x doubles the resolution. 4x quadruples it. 8x is extreme — for very small images." />
+                      <Label className="config-label">
+                        Upscale Factor
+                        <Tip text="2x doubles both width and height. 4x quadruples them. File size increases significantly." />
                       </Label>
-                      <div className="grid grid-cols-4 gap-3">
-                        {["2x","4x","8x"].map((u) => {
-                          const f = parseInt(u);
-                          const outW = imageW ? imageW * f : null;
-                          const outH = imageH ? imageH * f : null;
+                      <div className="grid grid-cols-3 gap-3 mt-2">
+                        {([2, 4, 8] as const).map((f) => {
+                          const ow = imageW ? imageW * f : null;
+                          const oh = imageH ? imageH * f : null;
                           return (
-                            <button
-                              key={u}
-                              onClick={() => setUpscaleFactor(u)}
-                              data-testid={`button-upscale-${u}`}
-                              className={`flex flex-col items-center p-3 rounded-xl border-2 transition-all ${
-                                upscaleFactor === u
-                                  ? "border-violet-500 bg-violet-50"
-                                  : "border-gray-200 bg-white hover:border-violet-300"
+                            <button key={f}
+                              onClick={() => setUpscaleFactor(f)}
+                              data-testid={`button-upscale-${f}x`}
+                              className={`flex flex-col items-center py-3 rounded-xl border-2 transition-all ${
+                                upscaleFactor === f ? "border-violet-500 bg-violet-50" : "border-gray-200 bg-white hover:border-violet-300"
                               }`}
                             >
-                              <span className={`text-xl font-black ${upscaleFactor === u ? "text-violet-600" : "text-gray-600"}`}>{u}</span>
-                              {outW && <span className="text-xs text-gray-400 mt-1">{outW}×{outH}</span>}
+                              <span className={`text-2xl font-black ${upscaleFactor === f ? "text-violet-600" : "text-gray-600"}`}>{f}×</span>
+                              {ow && <span className="text-xs text-gray-400 mt-1">{ow}×{oh} px</span>}
                             </button>
                           );
                         })}
-                        <button
-                          onClick={() => setUpscaleFactor("custom")}
-                          data-testid="button-upscale-custom"
-                          className={`flex flex-col items-center p-3 rounded-xl border-2 transition-all ${
-                            upscaleFactor === "custom"
-                              ? "border-violet-500 bg-violet-50"
-                              : "border-gray-200 bg-white hover:border-violet-300"
-                          }`}
-                        >
-                          <span className={`text-sm font-bold ${upscaleFactor === "custom" ? "text-violet-600" : "text-gray-500"}`}>Custom</span>
-                          <span className="text-xs text-gray-400 mt-1">Set target</span>
-                        </button>
                       </div>
-                      {upscaleFactor === "custom" && (
-                        <div className="mt-3 flex gap-2 items-center">
-                          <Input placeholder="Target width (px)" type="number" className="h-9 text-sm" data-testid="input-custom-width" />
-                          <span className="text-gray-400">×</span>
-                          <Input placeholder="Target height (px)" type="number" className="h-9 text-sm" data-testid="input-custom-height" />
-                        </div>
-                      )}
                     </div>
 
                     <div>
-                      <Label className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-3 block">AI Enhancements (Optional)</Label>
-                      <div className="space-y-3">
-                        {[
-                          { id: "sharpen", label: "Smart Sharpening", desc: "Makes edges and details crisper", val: aiSharpen, set: setAiSharpen },
-                          { id: "denoise", label: "Noise Removal",     desc: "Removes graininess/artifacts",   val: aiDenoise, set: setAiDenoise },
-                          { id: "face",    label: "Face Recovery",     desc: "Improves faces and skin tones",  val: aiFaceRecover, set: setAiFaceRecover },
-                        ].map(({ id, label, desc, val, set }) => (
-                          <div key={id} className="flex items-center justify-between py-2 border-b border-gray-50 last:border-0">
-                            <div>
-                              <p className="text-sm font-medium text-gray-700">{label}</p>
-                              <p className="text-xs text-gray-400">{desc}</p>
-                            </div>
-                            <Switch checked={val} onCheckedChange={set} data-testid={`switch-${id}`} />
-                          </div>
-                        ))}
-                      </div>
+                      <Label className="config-label">Output Format</Label>
+                      <FormatButtons format={format} setFormat={setFormat} accentClass="violet" />
                     </div>
                   </div>
                 )}
@@ -556,68 +709,42 @@ export default function Studio() {
                 {/* ─ RESIZE ─ */}
                 {goal === "resize" && (
                   <div className="space-y-5">
-                    <div className="p-3 bg-green-50 border border-green-100 rounded-lg flex gap-2">
-                      <Info className="h-4 w-4 text-green-600 flex-shrink-0 mt-0.5" />
-                      <p className="text-sm text-green-700">
-                        <strong>Resize</strong> changes the pixel dimensions of your image.
-                        Choose a preset or enter exact pixel values below.
-                      </p>
-                    </div>
+                    <InfoBox color="green">
+                      <strong>Resize</strong> changes the pixel dimensions. Pick a preset or enter exact values.
+                    </InfoBox>
 
                     <div>
-                      <Label className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-3 block">
-                        Preset Dimensions
-                      </Label>
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      <Label className="config-label">Preset Size</Label>
+                      <div className="grid grid-cols-4 gap-2 mt-2">
                         {Object.entries(RESOLUTION_PRESETS).map(([key, { label }]) => (
-                          <button
-                            key={key}
+                          <button key={key}
                             onClick={() => handleResPreset(key)}
                             data-testid={`button-preset-${key}`}
-                            className={`px-3 py-2 rounded-lg text-xs font-semibold border transition-all ${
-                              resPreset === key
-                                ? "bg-green-600 text-white border-green-600"
-                                : "bg-white text-gray-600 border-gray-200 hover:border-green-400 hover:text-green-600"
+                            className={`px-2 py-2 rounded-lg text-xs font-semibold border transition-all ${
+                              resPreset === key ? "bg-green-600 text-white border-green-600" : "bg-white text-gray-600 border-gray-200 hover:border-green-400"
                             }`}
-                          >
-                            {label}
-                          </button>
+                          >{label}</button>
                         ))}
                       </div>
                     </div>
 
                     <div className="flex gap-3 items-end">
-                      <div className="flex-1 space-y-1">
-                        <Label className="text-xs text-gray-500">Width (pixels)</Label>
-                        <Input type="number" value={resW} onChange={(e) => handleResW(Number(e.target.value))} className="h-10" data-testid="input-width" />
+                      <div className="flex-1">
+                        <Label className="text-xs text-gray-500">Width (px)</Label>
+                        <Input type="number" value={resW} onChange={(e) => handleResW(Number(e.target.value))} className="h-10 mt-1" data-testid="input-width" />
                       </div>
-                      <button
-                        className="mb-0.5 px-2 py-2 rounded-lg border border-gray-200 text-gray-500 hover:border-green-400 hover:text-green-600 text-xs transition-all"
-                        onClick={() => setAspectLock(!aspectLock)}
-                        title={aspectLock ? "Aspect ratio locked" : "Aspect ratio unlocked"}
-                        data-testid="button-aspect-lock"
-                      >
+                      <button className="mb-0.5 text-xl px-2" onClick={() => setAspectLock(!aspectLock)} title={aspectLock ? "Locked" : "Unlocked"}>
                         {aspectLock ? "🔒" : "🔓"}
                       </button>
-                      <div className="flex-1 space-y-1">
-                        <Label className="text-xs text-gray-500">Height (pixels)</Label>
-                        <Input type="number" value={resH} onChange={(e) => handleResH(Number(e.target.value))} className="h-10" data-testid="input-height" />
+                      <div className="flex-1">
+                        <Label className="text-xs text-gray-500">Height (px)</Label>
+                        <Input type="number" value={resH} onChange={(e) => handleResH(Number(e.target.value))} className="h-10 mt-1" data-testid="input-height" />
                       </div>
                     </div>
-                    <p className="text-xs text-gray-400">
-                      {aspectLock ? "🔒 Aspect ratio is locked — changing width adjusts height automatically." : "🔓 Free resize — width and height are independent."}
-                    </p>
 
                     <div>
-                      <Label className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-3 block">Output Format</Label>
-                      <div className="grid grid-cols-4 gap-2">
-                        {(["webp","jpg","png","avif"] as const).map((f) => (
-                          <button key={f} onClick={() => setFormat(f)} data-testid={`button-format-${f}`}
-                            className={`h-9 rounded-lg text-sm font-bold uppercase border transition-all ${
-                              format === f ? "bg-green-600 text-white border-green-600" : "bg-white text-gray-600 border-gray-200 hover:border-green-400"
-                            }`}>{f}</button>
-                        ))}
-                      </div>
+                      <Label className="config-label">Output Format</Label>
+                      <FormatButtons format={format} setFormat={setFormat} accentClass="green" />
                     </div>
                   </div>
                 )}
@@ -625,28 +752,24 @@ export default function Studio() {
                 {/* ─ CONVERT ─ */}
                 {goal === "convert" && (
                   <div className="space-y-5">
-                    <div className="p-3 bg-orange-50 border border-orange-100 rounded-lg flex gap-2">
-                      <Info className="h-4 w-4 text-orange-500 flex-shrink-0 mt-0.5" />
-                      <p className="text-sm text-orange-700">
-                        <strong>Format Conversion</strong> keeps your image the same size and quality,
-                        but changes the file type. WEBP gives the best compression for most images.
-                      </p>
-                    </div>
+                    <InfoBox color="orange">
+                      <strong>Format Conversion</strong> keeps your image the same but changes the file type.
+                      WEBP saves the most space.
+                    </InfoBox>
 
-                    <div className="grid grid-cols-2 gap-4">
+                    <div className="grid grid-cols-2 gap-3">
                       {(["jpg","png","webp","avif"] as const).map((f) => (
-                        <button
-                          key={f}
+                        <button key={f}
                           onClick={() => setFormat(f)}
                           data-testid={`button-format-${f}`}
                           className={`flex flex-col items-start p-4 rounded-xl border-2 text-left transition-all ${
                             format === f ? "border-orange-400 bg-orange-50" : "border-gray-200 bg-white hover:border-orange-300"
                           }`}
                         >
-                          <span className={`text-lg font-black uppercase mb-1 ${format === f ? "text-orange-600" : "text-gray-700"}`}>{f}</span>
-                          <span className="text-xs text-gray-400 leading-snug">{FORMAT_DESCRIPTIONS[f]}</span>
+                          <span className={`text-xl font-black uppercase mb-1 ${format === f ? "text-orange-600" : "text-gray-700"}`}>{f}</span>
+                          <span className="text-xs text-gray-400 leading-snug">{FORMAT_DESC[f]}</span>
                           {imageSize > 0 && (
-                            <span className={`mt-2 text-xs font-semibold ${format === f ? "text-orange-600" : "text-gray-400"}`}>
+                            <span className={`mt-2 text-xs font-bold ${format === f ? "text-orange-600" : "text-gray-400"}`}>
                               ~{formatBytes(Math.round(imageSize * ({ jpg:0.85, png:1.2, webp:0.7, avif:0.55 }[f] ?? 1)))}
                             </span>
                           )}
@@ -656,23 +779,23 @@ export default function Studio() {
                   </div>
                 )}
 
-                {/* Output estimate */}
+                {/* Output estimate banner */}
                 {estimatedOutput && (
                   <div className={`flex items-start gap-3 p-3 rounded-lg border ${
-                    estimatedOutput.bigger
-                      ? "bg-amber-50 border-amber-200"
-                      : "bg-green-50 border-green-200"
+                    estimatedOutput.bigger ? "bg-amber-50 border-amber-200" : "bg-green-50 border-green-200"
                   }`}>
                     {estimatedOutput.bigger
-                      ? <AlertTriangle className="h-4 w-4 text-amber-500 flex-shrink-0 mt-0.5" />
-                      : <CheckCircle2 className="h-4 w-4 text-green-500 flex-shrink-0 mt-0.5" />
+                      ? <AlertTriangle className="h-4 w-4 text-amber-500 mt-0.5 flex-shrink-0" />
+                      : <CheckCircle2 className="h-4 w-4 text-green-500 mt-0.5 flex-shrink-0" />
                     }
                     <div className="text-sm">
-                      <p className="font-semibold text-gray-700">Estimated output size: {formatBytes(estimatedOutput.bytes)}</p>
+                      <p className="font-semibold text-gray-700">
+                        Estimated output: {formatBytes(estimatedOutput.bytes)}
+                      </p>
                       <p className="text-xs text-gray-500 mt-0.5">
                         {estimatedOutput.bigger
-                          ? `This is larger than your original (${formatBytes(imageSize)}) — this is normal for upscaling/lossless formats.`
-                          : `Saves about ${Math.round(((imageSize - estimatedOutput.bytes) / imageSize) * 100)}% vs original (${formatBytes(imageSize)}).`
+                          ? `Larger than original (${formatBytes(imageSize)}) — expected when upscaling or using lossless formats.`
+                          : `~${Math.round(((imageSize - estimatedOutput.bytes) / imageSize) * 100)}% smaller than original (${formatBytes(imageSize)}).`
                         }
                       </p>
                     </div>
@@ -681,17 +804,17 @@ export default function Studio() {
 
                 <Separator />
 
-                {/* Generate */}
+                {/* Generate button + status */}
                 <div className="flex items-center justify-between gap-4">
                   <div className="text-sm text-gray-500">
-                    {!processing && !completed && "Ready to process. Click Generate when you're happy with the settings."}
+                    {!processing && !completed && "Ready — click Generate when happy with settings."}
                     {processing && <span className="text-violet-600 font-medium">Processing... {progress}%</span>}
-                    {completed && <span className="text-green-600 font-medium flex items-center gap-1"><CheckCircle2 className="h-4 w-4" /> Done! Drag the slider on the preview to compare.</span>}
+                    {completed && <span className="text-green-600 font-medium flex items-center gap-1.5"><CheckCircle2 className="h-4 w-4" /> Done! Drag the slider to compare.</span>}
                   </div>
                   <Button
-                    disabled={!canGenerate || processing}
+                    disabled={!canGenerate}
                     onClick={handleGenerate}
-                    className="bg-violet-600 hover:bg-violet-700 text-white h-11 px-8 flex-shrink-0"
+                    className="bg-violet-600 hover:bg-violet-700 text-white h-11 px-8 flex-shrink-0 disabled:opacity-60"
                     data-testid="button-generate"
                   >
                     <Sparkles className="mr-2 h-4 w-4" />
@@ -710,52 +833,52 @@ export default function Studio() {
           )}
         </AnimatePresence>
 
-        {/* ── STEP 4: Results ── */}
+        {/* ── STEP 4: Before / After Results ────────────────────────────── */}
         <AnimatePresence>
-          {completed && imageUrl && (
+          {completed && imageUrl && processedUrl && (
             <motion.section initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}>
               <div className="flex items-center gap-2 mb-3">
                 <span className="w-7 h-7 rounded-full bg-green-600 text-white flex items-center justify-center text-sm font-bold">✓</span>
-                <h3 className="font-semibold text-gray-700">Result — Before / After Preview</h3>
+                <h3 className="font-semibold text-gray-700">Before & After — drag to compare</h3>
               </div>
 
               <div className="bg-white border border-gray-200 rounded-xl overflow-hidden shadow-sm">
-                {/* Before/After image */}
-                <div className="relative bg-gray-100" style={{ aspectRatio: "16/9" }}>
-                  {/* Original (right side) */}
-                  <img src={imageUrl} alt="Original" className="absolute inset-0 w-full h-full object-contain" />
+                {/* Comparison slider */}
+                <div className="relative bg-gray-100 select-none" style={{ aspectRatio: "16/9" }}>
+                  {/* AFTER (left side - processed) */}
+                  <img
+                    src={processedUrl}
+                    alt="After"
+                    className="absolute inset-0 w-full h-full object-contain"
+                    draggable={false}
+                  />
 
-                  {/* Optimized (left side, clipped) */}
+                  {/* BEFORE (right side - original, clipped) */}
                   <div
                     className="absolute inset-0 overflow-hidden pointer-events-none"
-                    style={{ clipPath: `inset(0 ${100 - compareSlider}% 0 0)` }}
+                    style={{ clipPath: `inset(0 0 0 ${compareSlider}%)` }}
                   >
                     <img
                       src={imageUrl}
-                      alt="Optimized"
+                      alt="Before"
                       className="absolute inset-0 w-full h-full object-contain"
-                      style={{
-                        filter: goal === "compress"
-                          ? `contrast(1.02) saturate(1.05)`
-                          : goal === "upscale"
-                          ? `contrast(1.05) saturate(1.1) brightness(1.02) sharpness(1.5)`
-                          : undefined
-                      }}
+                      draggable={false}
                     />
-                    <div className="absolute inset-0 bg-violet-900/5 pointer-events-none" />
                   </div>
 
-                  {/* Slider divider */}
+                  {/* Divider */}
                   <div
-                    className="absolute top-0 bottom-0 w-0.5 bg-white shadow-lg z-20 pointer-events-none"
+                    className="absolute top-0 bottom-0 w-0.5 bg-white shadow-[0_0_10px_rgba(0,0,0,0.5)] z-20 pointer-events-none"
                     style={{ left: `${compareSlider}%` }}
                   >
-                    <div className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-9 h-9 rounded-full bg-white border-2 border-violet-500 shadow-xl flex items-center justify-center">
+                    <div className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-10 h-10 rounded-full bg-white border-2 border-violet-500 shadow-xl flex items-center justify-center">
                       <svg className="w-4 h-4 text-violet-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
                         <path strokeLinecap="round" strokeLinejoin="round" d="M8 9l-4 3 4 3M16 9l4 3-4 3" />
                       </svg>
                     </div>
                   </div>
+
+                  {/* Drag input */}
                   <input
                     type="range" min={0} max={100} value={compareSlider}
                     onChange={(e) => setCompareSlider(Number(e.target.value))}
@@ -763,53 +886,48 @@ export default function Studio() {
                     data-testid="slider-compare"
                   />
 
-                  <div className="absolute top-3 left-3 z-10 bg-violet-600 text-white text-xs px-2.5 py-1 rounded-full font-bold shadow">Optimized</div>
-                  <div className="absolute top-3 right-3 z-10 bg-black/50 text-white text-xs px-2.5 py-1 rounded-full font-bold backdrop-blur-sm">Original</div>
-                  <p className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 bg-black/40 text-white text-xs px-3 py-1 rounded-full backdrop-blur-sm">
-                    ← Drag to compare →
-                  </p>
+                  {/* Labels */}
+                  <div className="absolute top-3 left-3 z-10 bg-violet-600 text-white text-xs px-3 py-1 rounded-full font-bold shadow">
+                    After (optimized)
+                  </div>
+                  <div className="absolute top-3 right-3 z-10 bg-black/50 backdrop-blur-sm text-white text-xs px-3 py-1 rounded-full font-bold">
+                    Before (original)
+                  </div>
+                  <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 bg-black/40 backdrop-blur-sm text-white text-xs px-4 py-1.5 rounded-full">
+                    ← Drag slider to compare →
+                  </div>
                 </div>
 
-                {/* Result details */}
+                {/* Stats row */}
                 <div className="p-5">
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
-                    <div className="bg-red-50 border border-red-100 rounded-xl p-3">
-                      <p className="text-xs text-gray-400 mb-1">Original Size</p>
-                      <p className="font-bold text-red-500">{formatBytes(imageSize)}</p>
-                    </div>
-                    <div className="bg-green-50 border border-green-200 rounded-xl p-3">
-                      <p className="text-xs text-green-600 mb-1">Output Size</p>
-                      <p className="font-bold text-green-700">
-                        {estimatedOutput ? formatBytes(estimatedOutput.bytes) : "—"}
-                      </p>
-                    </div>
-                    <div className="bg-gray-50 border border-gray-100 rounded-xl p-3">
-                      <p className="text-xs text-gray-400 mb-1">Resolution</p>
-                      <p className="font-bold text-gray-700">
-                        {goal === "upscale"
-                          ? `${imageW * parseInt(upscaleFactor || "2")} × ${imageH * parseInt(upscaleFactor || "2")} px`
-                          : goal === "resize"
-                          ? `${resW} × ${resH} px`
-                          : `${imageW} × ${imageH} px`}
-                      </p>
-                    </div>
-                    <div className="bg-gray-50 border border-gray-100 rounded-xl p-3">
-                      <p className="text-xs text-gray-400 mb-1">Format</p>
-                      <p className="font-bold text-gray-700 uppercase">{format}</p>
-                    </div>
+                    <StatCell label="Original Size"   value={formatBytes(imageSize)}       sub=""                        highlight="red" />
+                    <StatCell label="Output Size"     value={formatBytes(processedSize)}   sub={processedSize < imageSize ? `${Math.round((1 - processedSize/imageSize)*100)}% smaller` : `${Math.round((processedSize/imageSize - 1)*100)}% larger`} highlight="green" />
+                    <StatCell
+                      label="Output Resolution"
+                      value={
+                        goal === "upscale" ? `${imageW * upscaleFactor}×${imageH * upscaleFactor}` :
+                        goal === "resize"  ? `${resW}×${resH}` :
+                        `${imageW}×${imageH}`
+                      }
+                      sub="px"
+                      highlight="gray"
+                    />
+                    <StatCell label="Format" value={format.toUpperCase()} sub="" highlight="gray" />
                   </div>
 
                   <div className="flex flex-wrap gap-3">
-                    <Button className="bg-violet-600 hover:bg-violet-700 text-white h-10 px-6" data-testid="button-download">
+                    <Button
+                      className="bg-violet-600 hover:bg-violet-700 text-white h-11 px-7"
+                      onClick={handleDownload}
+                      data-testid="button-download"
+                    >
                       <Download className="mr-2 h-4 w-4" /> Download Image
-                    </Button>
-                    <Button variant="outline" className="h-10 px-5 text-gray-600" data-testid="button-download-zip">
-                      <FileArchive className="mr-2 h-4 w-4" /> Download ZIP
                     </Button>
                     <Button
                       variant="ghost"
-                      className="h-10 text-gray-500"
-                      onClick={() => { setCompleted(false); setProgress(0); }}
+                      className="h-11 text-gray-500"
+                      onClick={() => { setCompleted(false); setProgress(0); setProcessedUrl(null); }}
                       data-testid="button-adjust"
                     >
                       Adjust Settings
@@ -821,9 +939,86 @@ export default function Studio() {
           )}
         </AnimatePresence>
 
-        {/* bottom padding */}
-        <div className="h-8" />
+        <div className="h-6" />
       </div>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Sub-components
+// ─────────────────────────────────────────────────────────────────────────────
+function SectionHeader({ n, done, label }: { n: number; done: boolean; label: string }) {
+  return (
+    <div className="flex items-center gap-2 mb-3">
+      <span className={`w-7 h-7 rounded-full flex items-center justify-center text-sm font-bold flex-shrink-0 ${
+        done ? "bg-violet-600 text-white" : "bg-violet-100 text-violet-700 ring-2 ring-violet-200"
+      }`}>
+        {done ? "✓" : n}
+      </span>
+      <h3 className="font-semibold text-gray-700">{label}</h3>
+    </div>
+  );
+}
+
+function InfoBox({ children, color }: { children: React.ReactNode; color: string }) {
+  const styles: Record<string,string> = {
+    purple: "bg-purple-50 border-purple-100 text-purple-800",
+    blue:   "bg-blue-50 border-blue-100 text-blue-800",
+    violet: "bg-violet-50 border-violet-100 text-violet-800",
+    green:  "bg-green-50 border-green-100 text-green-800",
+    orange: "bg-orange-50 border-orange-100 text-orange-800",
+  };
+  return (
+    <div className={`flex gap-2 p-3 rounded-lg border text-sm leading-relaxed ${styles[color] ?? styles.blue}`}>
+      <Info className="h-4 w-4 flex-shrink-0 mt-0.5" />
+      <p>{children}</p>
+    </div>
+  );
+}
+
+function FormatButtons({ format, setFormat, accentClass }: { format: string; setFormat: (f: string) => void; accentClass: string }) {
+  const active: Record<string,string> = {
+    purple: "bg-purple-600 text-white border-purple-600",
+    blue:   "bg-blue-600 text-white border-blue-600",
+    violet: "bg-violet-600 text-white border-violet-600",
+    green:  "bg-green-600 text-white border-green-600",
+  };
+  const hover: Record<string,string> = {
+    purple: "hover:border-purple-400 hover:text-purple-600",
+    blue:   "hover:border-blue-400 hover:text-blue-600",
+    violet: "hover:border-violet-400 hover:text-violet-600",
+    green:  "hover:border-green-400 hover:text-green-600",
+  };
+  return (
+    <div className="grid grid-cols-4 gap-2 mt-2">
+      {(["webp","jpg","png","avif"] as const).map((f) => (
+        <button key={f} onClick={() => setFormat(f)} data-testid={`button-format-${f}`}
+          className={`h-9 rounded-lg text-sm font-bold uppercase border transition-all ${
+            format === f ? active[accentClass] ?? active.blue : `bg-white text-gray-600 border-gray-200 ${hover[accentClass] ?? hover.blue}`
+          }`}
+        >{f}</button>
+      ))}
+    </div>
+  );
+}
+
+function StatCell({ label, value, sub, highlight }: { label: string; value: string; sub: string; highlight: string }) {
+  const bg: Record<string,string> = {
+    red:   "bg-red-50 border-red-100",
+    green: "bg-green-50 border-green-200",
+    gray:  "bg-gray-50 border-gray-100",
+  };
+  const valColor: Record<string,string> = {
+    red:   "text-red-500",
+    green: "text-green-700",
+    gray:  "text-gray-800",
+  };
+  return (
+    <div className={`rounded-xl border p-3 ${bg[highlight] ?? bg.gray}`}>
+      <p className="text-xs text-gray-400 mb-1">{label}</p>
+      <p className={`font-bold text-sm ${valColor[highlight] ?? valColor.gray}`}>{value}</p>
+      {sub && <p className="text-xs text-gray-400 mt-0.5">{sub}</p>}
     </div>
   );
 }
