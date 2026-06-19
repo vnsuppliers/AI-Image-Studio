@@ -1,6 +1,6 @@
-import { useState, useEffect } from "react";
+import { useState, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { UploadCloud, Image as ImageIcon, Sliders, Settings, Zap, Download, RefreshCw, Layers, Lock, Unlock, FileArchive, CheckCircle2, Sparkles } from "lucide-react";
+import { UploadCloud, Sliders, Zap, Download, RefreshCw, Layers, Lock, Unlock, FileArchive, CheckCircle2, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -21,6 +21,17 @@ export default function Studio() {
   const [completed, setCompleted] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const [compareSlider, setCompareSlider] = useState(50);
+  const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const loadFile = (file: File) => {
+    const url = URL.createObjectURL(file);
+    setImageUrl(url);
+    setUploaded(true);
+    setCompleted(false);
+    setProcessing(false);
+    setProgress(0);
+  };
 
   const handleDrag = (e: React.DragEvent) => {
     e.preventDefault();
@@ -36,11 +47,26 @@ export default function Studio() {
     e.preventDefault();
     e.stopPropagation();
     setDragActive(false);
-    setUploaded(true);
+    const file = e.dataTransfer.files?.[0];
+    if (file) loadFile(file);
   };
 
-  const handleUpload = () => {
-    setUploaded(true);
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) loadFile(file);
+  };
+
+  const handleBrowse = () => {
+    fileInputRef.current?.click();
+  };
+
+  const handleReset = () => {
+    setUploaded(false);
+    setCompleted(false);
+    setProcessing(false);
+    setProgress(0);
+    setImageUrl(null);
+    if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
   const handleGenerate = () => {
@@ -212,22 +238,33 @@ export default function Studio() {
         <div className="h-14 flex items-center justify-between px-6 border-b border-border bg-card/50 backdrop-blur z-10">
           <h2 className="font-semibold">Workspace</h2>
           <div className="flex gap-2">
-            <Button variant="outline" size="sm" className="h-8">
+            <Button variant="outline" size="sm" className="h-8" onClick={handleReset} data-testid="button-reset">
               <RefreshCw className="h-3 w-3 mr-2" /> Reset
             </Button>
           </div>
         </div>
         
         <div className="flex-1 flex flex-col items-center justify-center p-8 z-10 relative overflow-y-auto">
+          {/* Hidden file input */}
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp,image/avif,image/heic"
+            className="hidden"
+            onChange={handleFileChange}
+            data-testid="input-file"
+          />
+
           {!uploaded ? (
             <motion.div 
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
-              className={`w-full max-w-2xl aspect-[4/3] border-2 border-dashed rounded-2xl flex flex-col items-center justify-center bg-card/50 transition-colors ${dragActive ? 'border-primary bg-primary/5' : 'border-border'}`}
+              className={`w-full max-w-2xl aspect-[4/3] border-2 border-dashed rounded-2xl flex flex-col items-center justify-center bg-card/50 transition-colors cursor-pointer ${dragActive ? 'border-primary bg-primary/5' : 'border-border hover:border-primary/50 hover:bg-primary/5'}`}
               onDragEnter={handleDrag}
               onDragLeave={handleDrag}
               onDragOver={handleDrag}
               onDrop={handleDrop}
+              onClick={handleBrowse}
             >
               <div className="h-20 w-20 rounded-full bg-primary/10 flex items-center justify-center mb-6 text-primary">
                 <UploadCloud className="h-10 w-10" />
@@ -235,15 +272,19 @@ export default function Studio() {
               <h3 className="text-2xl font-bold mb-2">Drag & Drop Image</h3>
               <p className="text-muted-foreground mb-8 text-center max-w-md">
                 Supports JPG, PNG, WEBP, AVIF, HEIC up to 100MB.<br />
-                Or click to browse your files.
+                Or click anywhere here to browse your files.
               </p>
-              <Button size="lg" onClick={handleUpload}>Browse Files</Button>
+              <Button size="lg" onClick={(e) => { e.stopPropagation(); handleBrowse(); }} data-testid="button-browse">Browse Files</Button>
             </motion.div>
           ) : (
             <div className="w-full max-w-4xl flex flex-col items-center gap-8">
               <div className="w-full relative aspect-[16/9] rounded-xl overflow-hidden border border-border shadow-2xl bg-card">
-                {/* Mock Image using gradient */}
-                <div className="absolute inset-0 bg-gradient-to-br from-indigo-500 via-purple-500 to-pink-500" />
+                {/* Real uploaded image or fallback gradient */}
+                {imageUrl ? (
+                  <img src={imageUrl} alt="Uploaded" className="absolute inset-0 w-full h-full object-contain" />
+                ) : (
+                  <div className="absolute inset-0 bg-gradient-to-br from-indigo-500 via-purple-500 to-pink-500" />
+                )}
                 
                 {/* Simulated before/after effect when completed */}
                 {completed && (
