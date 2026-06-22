@@ -4,18 +4,44 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Separator } from "@/components/ui/separator";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { toast } from "@/hooks/use-toast";
+import { useState } from "react";
 
 export default function Settings() {
-  const handleSave = () => {
-    toast({
-      title: "Settings saved",
-      description: "Your preferences have been updated.",
-    });
+  const [name, setName] = useState("Alex Chen");
+  const [email, setEmail] = useState("alex@example.com");
+  const [notifBatch, setNotifBatch] = useState(true);
+  const [notifUpdates, setNotifUpdates] = useState(true);
+  const [notifAlerts, setNotifAlerts] = useState(true);
+
+  const handleSaveProfile = (e: React.FormEvent) => {
+    e.preventDefault();
+    toast({ title: "Profile updated", description: "Your name and email have been saved." });
+  };
+
+  const handleSavePassword = (e: React.FormEvent) => {
+    e.preventDefault();
+    const form = e.target as HTMLFormElement;
+    const newPw  = (form.elements.namedItem("new")     as HTMLInputElement).value;
+    const confPw = (form.elements.namedItem("confirm") as HTMLInputElement).value;
+    if (newPw !== confPw) {
+      toast({ title: "Passwords don't match", description: "Please check your new password and try again.", variant: "destructive" });
+      return;
+    }
+    toast({ title: "Password updated", description: "Your new password is active." });
+    form.reset();
+  };
+
+  const handleSaveAppearance = () => {
+    toast({ title: "Appearance saved", description: "Your theme and language preferences have been applied." });
+  };
+
+  const handleSaveNotifications = () => {
+    toast({ title: "Notification settings saved", description: "Your alert preferences have been updated." });
   };
 
   return (
@@ -32,71 +58,79 @@ export default function Settings() {
           <TabsTrigger value="notifications">Alerts</TabsTrigger>
           <TabsTrigger value="danger">Danger</TabsTrigger>
         </TabsList>
-        
+
+        {/* ── Profile ── */}
         <TabsContent value="profile" className="mt-6 space-y-6">
           <Card>
-            <CardHeader>
-              <CardTitle>Profile Information</CardTitle>
-              <CardDescription>Update your personal details.</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-6">
-              <div className="flex items-center gap-6">
-                <Avatar className="h-20 w-20">
-                  <AvatarFallback className="text-2xl bg-primary/20 text-primary">AC</AvatarFallback>
-                </Avatar>
-                <div className="space-y-2">
-                  <Button size="sm">Change Avatar</Button>
-                  <p className="text-xs text-muted-foreground">JPG, GIF or PNG. 1MB max.</p>
+            <form onSubmit={handleSaveProfile}>
+              <CardHeader>
+                <CardTitle>Profile Information</CardTitle>
+                <CardDescription>Update your personal details.</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-6">
+                <div className="flex items-center gap-6">
+                  <Avatar className="h-20 w-20">
+                    <AvatarFallback className="text-2xl bg-primary/20 text-primary">AC</AvatarFallback>
+                  </Avatar>
+                  <div className="space-y-2">
+                    <Button type="button" size="sm" onClick={() => toast({ title: "Feature coming soon", description: "Avatar upload will be available in the next release." })}>
+                      Change Avatar
+                    </Button>
+                    <p className="text-xs text-muted-foreground">JPG, GIF or PNG. 1MB max.</p>
+                  </div>
                 </div>
-              </div>
-              <Separator />
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="name">Full Name</Label>
-                  <Input id="name" defaultValue="Alex Chen" />
+                <Separator />
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="name">Full Name</Label>
+                    <Input id="name" value={name} onChange={(e) => setName(e.target.value)} required />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="email">Email</Label>
+                    <Input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+                  </div>
                 </div>
-                <div className="space-y-2">
-                  <Label htmlFor="email">Email</Label>
-                  <Input id="email" type="email" defaultValue="alex@example.com" />
-                </div>
-              </div>
-            </CardContent>
-            <CardFooter className="border-t border-border px-6 py-4">
-              <Button onClick={handleSave}>Save Changes</Button>
-            </CardFooter>
+              </CardContent>
+              <CardFooter className="border-t border-border px-6 py-4">
+                <Button type="submit">Save Changes</Button>
+              </CardFooter>
+            </form>
           </Card>
 
           <Card>
-            <CardHeader>
-              <CardTitle>Password</CardTitle>
-              <CardDescription>Update your password.</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="current">Current Password</Label>
-                <Input id="current" type="password" />
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <form onSubmit={handleSavePassword}>
+              <CardHeader>
+                <CardTitle>Password</CardTitle>
+                <CardDescription>Update your password. Minimum 8 characters.</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
                 <div className="space-y-2">
-                  <Label htmlFor="new">New Password</Label>
-                  <Input id="new" type="password" />
+                  <Label htmlFor="current">Current Password</Label>
+                  <Input id="current" name="current" type="password" autoComplete="current-password" required />
                 </div>
-                <div className="space-y-2">
-                  <Label htmlFor="confirm">Confirm Password</Label>
-                  <Input id="confirm" type="password" />
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="new">New Password</Label>
+                    <Input id="new" name="new" type="password" autoComplete="new-password" minLength={8} required />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="confirm">Confirm Password</Label>
+                    <Input id="confirm" name="confirm" type="password" autoComplete="new-password" minLength={8} required />
+                  </div>
                 </div>
-              </div>
-            </CardContent>
-            <CardFooter className="border-t border-border px-6 py-4">
-              <Button onClick={handleSave}>Update Password</Button>
-            </CardFooter>
+              </CardContent>
+              <CardFooter className="border-t border-border px-6 py-4">
+                <Button type="submit">Update Password</Button>
+              </CardFooter>
+            </form>
           </Card>
         </TabsContent>
 
+        {/* ── Appearance ── */}
         <TabsContent value="appearance" className="mt-6 space-y-6">
           <Card>
             <CardHeader>
-              <CardTitle>Appearance & Locale</CardTitle>
+              <CardTitle>Appearance &amp; Locale</CardTitle>
               <CardDescription>Customize how the app looks and feels.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-6">
@@ -105,7 +139,7 @@ export default function Settings() {
                   <Label>Theme</Label>
                   <p className="text-sm text-muted-foreground">Select your interface theme.</p>
                 </div>
-                <Select defaultValue="dark">
+                <Select defaultValue="light">
                   <SelectTrigger className="w-[180px]">
                     <SelectValue placeholder="Select Theme" />
                   </SelectTrigger>
@@ -135,9 +169,13 @@ export default function Settings() {
                 </Select>
               </div>
             </CardContent>
+            <CardFooter className="border-t border-border px-6 py-4">
+              <Button onClick={handleSaveAppearance}>Save Preferences</Button>
+            </CardFooter>
           </Card>
         </TabsContent>
 
+        {/* ── Notifications ── */}
         <TabsContent value="notifications" className="mt-6 space-y-6">
           <Card>
             <CardHeader>
@@ -150,7 +188,7 @@ export default function Settings() {
                   <Label className="text-base">Batch Completion</Label>
                   <p className="text-sm text-muted-foreground">Receive an email when large batch jobs finish.</p>
                 </div>
-                <Switch defaultChecked />
+                <Switch checked={notifBatch} onCheckedChange={setNotifBatch} />
               </div>
               <Separator />
               <div className="flex items-center justify-between">
@@ -158,7 +196,7 @@ export default function Settings() {
                   <Label className="text-base">Product Updates</Label>
                   <p className="text-sm text-muted-foreground">News about new AI models and features.</p>
                 </div>
-                <Switch defaultChecked />
+                <Switch checked={notifUpdates} onCheckedChange={setNotifUpdates} />
               </div>
               <Separator />
               <div className="flex items-center justify-between">
@@ -166,12 +204,16 @@ export default function Settings() {
                   <Label className="text-base">Usage Alerts</Label>
                   <p className="text-sm text-muted-foreground">Alert when approaching monthly limits.</p>
                 </div>
-                <Switch defaultChecked />
+                <Switch checked={notifAlerts} onCheckedChange={setNotifAlerts} />
               </div>
             </CardContent>
+            <CardFooter className="border-t border-border px-6 py-4">
+              <Button onClick={handleSaveNotifications}>Save Notification Settings</Button>
+            </CardFooter>
           </Card>
         </TabsContent>
 
+        {/* ── Danger ── */}
         <TabsContent value="danger" className="mt-6 space-y-6">
           <Card className="border-destructive/50">
             <CardHeader>
@@ -186,7 +228,6 @@ export default function Settings() {
                     Permanently delete your account, history, and all settings.
                   </p>
                 </div>
-                
                 <AlertDialog>
                   <AlertDialogTrigger asChild>
                     <Button variant="destructive">Delete Account</Button>
@@ -201,7 +242,10 @@ export default function Settings() {
                     </AlertDialogHeader>
                     <AlertDialogFooter>
                       <AlertDialogCancel>Cancel</AlertDialogCancel>
-                      <AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
+                      <AlertDialogAction
+                        className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                        onClick={() => { window.location.href = "/"; }}
+                      >
                         Yes, delete account
                       </AlertDialogAction>
                     </AlertDialogFooter>
